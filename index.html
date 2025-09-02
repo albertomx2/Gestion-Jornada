@@ -1,0 +1,1285 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gestión de Jornada · MVP</title>
+
+  <!-- Tailwind para maquetado rápido -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- html2pdf para exportar a PDF -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+
+  <style>
+    /* Paleta solicitada */
+    .c-trabajo       { background:#98dcf5; }      /* azul claro */
+    .c-vacaciones    { background:#ffaddd; }      /* rosa claro */
+    .c-baja          { background:#fff242; }      /* amarillo vivo (baja) */
+    .c-festivo-work  { background:#89e37d; }      /* verde */
+    .c-weekend-work  { background:#ff5c5c; }      /* rojo */
+    .c-quincenal     { background:#ff91d1; }      /* quincenal */
+    .c-personal      { background:#ffad61; }      /* personal */
+    .c-moscoso       { background:#1e3a8a; color:#fff;} /* moscoso */
+    .c-blanco        { background:#ffffff; }      /* blanco */
+    .c-libre-banco   { background:#b9f2ff; }      /* NUEVO: libre por acumulado/HE */
+
+    .badge{font-size:.65rem;line-height:1rem;padding:.1rem .35rem;border-radius:.375rem}
+    .badge-dark{ background:#0f172a; color:#fff;}
+    .badge-soft{ background:#e2e8f0; color:#0f172a;}
+    .dot{ width:.5rem; height:.5rem; border-radius:9999px; display:inline-block; margin-right:.25rem;}
+    .cell{ min-height:7rem;}
+    .cell:hover{ outline:2px solid #94a3b8; outline-offset:-2px; cursor:pointer; }
+    .scrollbar-thin::-webkit-scrollbar{height:8px;width:8px}
+    .scrollbar-thin::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:8px}
+    .scrollbar-thin::-webkit-scrollbar-track{background:transparent}
+    dialog::backdrop{ background:rgba(2,6,23,.5)}
+    @media print{ .no-print{ display:none } }
+
+    /* Toasts */
+    #toast-root{ position:fixed; right:1rem; top:1rem; display:flex; flex-direction:column; gap:.5rem; z-index:9999; }
+    .toast{ padding:.6rem .8rem; border-radius:.6rem; box-shadow:0 6px 20px rgba(0,0,0,.08); color:#0f172a; background:white; border-left:6px solid; }
+    .toast.info{ border-color:#38bdf8;}
+    .toast.success{ border-color:#34d399;}
+    .toast.error{ border-color:#f87171;}
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800">
+  <div id="toast-root"></div>
+
+  <!-- Modal confirm genérico -->
+  <dialog id="confirmModal" class="rounded-xl w-11/12 max-w-md p-0">
+    <div class="p-4 border-b">
+      <h3 class="text-lg font-semibold">Confirmar</h3>
+    </div>
+    <div class="p-4">
+      <p id="confirmText" class="text-slate-700"></p>
+    </div>
+    <div class="p-3 border-t flex gap-2 justify-end">
+      <button id="confirmNo" class="px-3 py-2 rounded bg-slate-100">No</button>
+      <button id="confirmYes" class="px-3 py-2 rounded bg-slate-900 text-white">Sí</button>
+    </div>
+  </dialog>
+
+  <div class="max-w-7xl mx-auto p-4 md:p-6" id="printArea">
+    <!-- Header -->
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div>
+        <h1 class="text-2xl font-bold">Gestión de Jornada</h1>
+        <p class="text-slate-600">Calendario laboral · HE, quincenales, festivos (Madrid 2025), cambios y contadores.</p>
+      </div>
+      <div class="flex flex-wrap gap-2 no-print">
+        <button id="btnPrev" class="px-3 py-2 rounded-lg bg-white shadow">◀ Mes</button>
+        <button id="btnToday" class="px-3 py-2 rounded-lg bg-white shadow">Hoy</button>
+        <button id="btnNext" class="px-3 py-2 rounded-lg bg-white shadow">Mes ▶</button>
+        <select id="selYear" class="px-3 py-2 rounded-lg bg-white shadow"></select>
+        <select id="selMonth" class="px-3 py-2 rounded-lg bg-white shadow"></select>
+        <button id="btnSettings" class="px-3 py-2 rounded-lg bg-white shadow">Ajustes ⚙️</button>
+        <button id="btnSwaps" class="px-3 py-2 rounded-lg bg-white shadow">Realizar cambios 🔁</button>
+        <button id="btnPDF" class="px-3 py-2 rounded-lg bg-white shadow">Exportar PDF 🖨️</button>
+      </div>
+    </div>
+
+    <!-- Contadores -->
+    <div id="counters" class="grid md:grid-cols-3 gap-3 mt-4">
+      <div class="bg-white rounded-xl shadow p-4">
+        <div class="flex items-center justify-between">
+          <h3 class="font-semibold">HE (banco)</h3>
+          <span class="badge badge-soft" id="extraMonthly"></span>
+        </div>
+        <div class="text-2xl font-bold mt-1" id="extraTotal">0h 00m</div>
+        <p class="text-sm text-slate-600 mt-1">Añade HE o gástalas en “salir antes” o “1 día por HE”.</p>
+      </div>
+      <div class="bg-white rounded-xl shadow p-4">
+        <div class="flex items-center justify-between">
+          <h3 class="font-semibold">Acumulados</h3>
+          <span class="badge badge-soft">desglose</span>
+        </div>
+        <div class="text-2xl font-bold mt-1" id="accumTotal">0 días</div>
+        <p class="text-sm text-slate-600 mt-1" id="accumBreakdown">Quincenal: 0 · Festivo trab.: 0 · Festivo en vac.: 0 · Festivo fin. no trab.: 0</p>
+      </div>
+      <div class="grid grid-cols-3 gap-3">
+        <div class="bg-white rounded-xl shadow p-4">
+          <div class="text-sm">Vacaciones</div>
+          <div class="text-xl font-bold" id="vacCounter">0/30</div>
+        </div>
+        <div class="bg-white rounded-xl shadow p-4">
+          <div class="text-sm">Personales</div>
+          <div class="text-xl font-bold" id="persCounter">0/3</div>
+        </div>
+        <div class="bg-white rounded-xl shadow p-4">
+          <div class="text-sm">Moscosos</div>
+          <div class="text-xs text-slate-500" id="mosHint"></div>
+          <div class="text-xl font-bold" id="mosCounter">0/6</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Leyenda -->
+    <div class="flex flex-wrap gap-3 mt-4 text-sm">
+      <span class="px-2 py-1 rounded c-trabajo">Trabajo (laborable)</span>
+      <span class="px-2 py-1 rounded c-weekend-work">Finde que trabajas</span>
+      <span class="px-2 py-1 rounded c-quincenal">Quincenal (libre)</span>
+      <span class="px-2 py-1 rounded c-festivo-work">Festivo trabajado</span>
+      <span class="px-2 py-1 rounded c-vacaciones">Vacaciones</span>
+      <span class="px-2 py-1 rounded c-personal">Personales</span>
+      <span class="px-2 py-1 rounded c-moscoso">Moscoso</span>
+      <span class="px-2 py-1 rounded c-baja">Baja médica</span>
+      <span class="px-2 py-1 rounded c-libre-banco">Libre por acumulado / HE</span>
+      <span class="px-2 py-1 rounded c-blanco border">Blanco = no trabajo</span>
+      <span class="px-2 py-1 rounded bg-white border"><span class="dot bg-slate-900"></span>HE = horas extra</span>
+      <span class="px-2 py-1 rounded bg-white border"><span class="dot"></span> SAL = salir antes</span>
+      <span class="px-2 py-1 rounded bg-white border"><span class="dot"></span> CAMBIO = intercambio</span>
+    </div>
+
+    <!-- Calendario (mes visible) -->
+    <div class="bg-white rounded-xl shadow mt-4">
+      <div class="flex items-center justify-between px-4 py-3 border-b">
+        <div class="text-lg font-semibold" id="labelMonth"></div>
+        <div class="text-sm text-slate-500" id="labelHint"></div>
+      </div>
+      <div class="grid grid-cols-7 gap-px bg-slate-200">
+        <div class="bg-slate-100 text-center py-2 font-medium">L</div>
+        <div class="bg-slate-100 text-center py-2 font-medium">M</div>
+        <div class="bg-slate-100 text-center py-2 font-medium">X</div>
+        <div class="bg-slate-100 text-center py-2 font-medium">J</div>
+        <div class="bg-slate-100 text-center py-2 font-medium">V</div>
+        <div class="bg-slate-100 text-center py-2 font-medium">S</div>
+        <div class="bg-slate-100 text-center py-2 font-medium">D</div>
+      </div>
+      <div id="grid" class="grid grid-cols-7 gap-px bg-slate-200"></div>
+    </div>
+  </div>
+
+  <!-- Modal Día -->
+  <dialog id="dayModal" class="rounded-xl w-11/12 max-w-2xl p-0">
+    <div class="p-4 border-b flex items-center justify-between">
+      <div>
+        <div class="text-sm text-slate-500" id="modalDate"></div>
+        <div class="text-lg font-semibold" id="modalTitle"></div>
+      </div>
+      <button class="px-3 py-1 rounded bg-slate-100" onclick="closeDay()">✕</button>
+    </div>
+    <div class="p-4 space-y-4 max-h-[70vh] overflow-auto scrollbar-thin">
+      <div id="modalBadges" class="flex flex-wrap gap-2"></div>
+
+      <div id="modalFestivo" class="hidden bg-slate-50 border rounded-lg p-3">
+        <div class="font-medium mb-2">Festivo</div>
+        <div class="flex items-center gap-2">
+          <button id="btnFestivoTrabajado" class="px-3 py-2 rounded bg-emerald-100">Marcar como <b>trabajado</b></button>
+          <button id="btnFestivoNoTrabajo" class="px-3 py-2 rounded bg-slate-100">Marcar como <b>no trabajado</b></button>
+        </div>
+        <p class="text-sm text-slate-600 mt-2">Trabajar un festivo suma +1. Si no lo trabajas y cae en fin de semana, también acumula +1 (automático).</p>
+      </div>
+
+      <div id="modalQuincenal" class="hidden bg-slate-50 border rounded-lg p-3">
+        <div class="font-medium mb-2">Quincenal (día libre por finde trabajado)</div>
+        <div class="flex items-center gap-2">
+          <button id="btnAcumQuincenal" class="px-3 py-2 rounded bg-orange-100">Acumular (trabajar este día)</button>
+          <button id="btnLiberarQuincenal" class="px-3 py-2 rounded bg-slate-100">Dejar como libre</button>
+        </div>
+        <p class="text-sm text-slate-600 mt-2">Si acumulas, pasa a trabajado y suma +1.</p>
+      </div>
+
+      <div class="bg-slate-50 border rounded-lg p-3">
+        <div class="font-medium mb-2">HE (añadir)</div>
+        <div class="flex flex-wrap items-end gap-2">
+          <label class="text-sm">Horas <input id="inpH" type="number" min="0" class="ml-1 w-16 px-2 py-1 rounded border bg-white"></label>
+          <label class="text-sm">Min <input id="inpM" type="number" min="0" max="59" class="ml-1 w-16 px-2 py-1 rounded border bg-white"></label>
+          <input id="inpMotivo" class="flex-1 px-2 py-1 rounded border bg-white" placeholder="Motivo (p.ej., guardia, incidencia...)">
+          <button id="btnAddOT" class="px-3 py-2 rounded bg-blue-100">Añadir</button>
+        </div>
+        <div id="listaOT" class="mt-2 text-sm space-y-1"></div>
+      </div>
+
+      <div class="bg-slate-50 border rounded-lg p-3">
+        <div class="font-medium mb-2">Salir antes (gasta banco de HE)</div>
+        <div class="flex flex-wrap items-end gap-2">
+          <label class="text-sm">Horas <input id="inpSH" type="number" min="0" class="ml-1 w-16 px-2 py-1 rounded border bg-white"></label>
+          <label class="text-sm">Min <input id="inpSM" type="number" min="0" max="59" class="ml-1 w-16 px-2 py-1 rounded border bg-white"></label>
+          <input id="inpSMotivo" class="flex-1 px-2 py-1 rounded border bg-white" placeholder="Motivo (p.ej., cita médica...)">
+          <button id="btnAddSAL" class="px-3 py-2 rounded bg-sky-100">Restar de HE</button>
+        </div>
+        <div id="listaSAL" class="mt-2 text-sm space-y-1"></div>
+        <p class="text-xs text-slate-600 mt-1">Si borras una salida, se reintegra el tiempo como HE.</p>
+      </div>
+
+      <div class="bg-slate-50 border rounded-lg p-3">
+        <div class="font-medium mb-2">Hora de cobro (1h/mes)</div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btnCobro" class="px-3 py-2 rounded bg-indigo-100">Usar 1h de cobro este mes</button>
+          <span id="lblCobro" class="text-sm text-slate-600"></span>
+        </div>
+      </div>
+
+      <div class="bg-slate-50 border rounded-lg p-3">
+        <div class="font-medium mb-2">Marcar día</div>
+        <div class="flex flex-wrap gap-2">
+          <button class="px-3 py-2 rounded c-vacaciones" onclick="markSingle('vacaciones')">Vacaciones</button>
+          <button class="px-3 py-2 rounded c-personal" onclick="markSingle('personal')">Personal</button>
+          <button class="px-3 py-2 rounded c-moscoso" onclick="markMoscoso()">Moscoso</button>
+          <button class="px-3 py-2 rounded c-baja" onclick="markSingle('baja')">Baja</button>
+          <button class="px-3 py-2 rounded bg-slate-200" onclick="clearMarks()">Quitar marca</button>
+        </div>
+        <div class="mt-3">
+          <div class="text-sm font-medium mb-1">Vacaciones por rango</div>
+          <div class="flex flex-wrap items-end gap-2">
+            <input id="inpRangoIni" type="date" class="px-2 py-1 rounded border bg-white">
+            <input id="inpRangoFin" type="date" class="px-2 py-1 rounded border bg-white">
+            <button id="btnRangoVac" class="px-3 py-2 rounded c-vacaciones">Aplicar</button>
+          </div>
+          <p class="text-xs text-slate-600 mt-1">Los festivos dentro de vacaciones suman +1 (desglose: festivo en vacaciones).</p>
+        </div>
+      </div>
+
+      <div class="bg-slate-50 border rounded-lg p-3">
+        <div class="font-medium mb-2">Usar acumulados / HE</div>
+        <div class="flex flex-wrap gap-2">
+          <button id="btnUsarAcum" class="px-3 py-2 rounded bg-orange-100">Usar 1 día acumulado</button>
+          <button id="btnUsarOTdia" class="px-3 py-2 rounded bg-blue-100">Usar 1 día de HE (400 min)</button>
+        </div>
+        <p class="text-xs text-slate-600 mt-2">Un día laborable equivale a 6h 40m (400 min).</p>
+      </div>
+
+    </div>
+    <div class="p-3 border-t">
+      <button class="px-3 py-2 rounded bg-slate-900 text-white w-full" onclick="closeDay()">Cerrar</button>
+    </div>
+  </dialog>
+
+  <!-- Modal Ajustes -->
+  <dialog id="settingsModal" class="rounded-xl w-11/12 max-w-xl p-0">
+    <div class="p-4 border-b flex items-center justify-between">
+      <h3 class="text-lg font-semibold">Ajustes</h3>
+      <button class="px-3 py-1 rounded bg-slate-100" onclick="closeSettings()">✕</button>
+    </div>
+    <div class="p-4 space-y-3">
+      <div>
+        <label class="block text-sm font-medium">Semilla: sábado de un finde trabajado</label>
+        <input id="seedSat" type="date" class="px-2 py-1 rounded border bg-white">
+        <p class="text-xs text-slate-600">Por defecto: 2025-08-30 (trabajado). Patrón 1 de cada 3.</p>
+      </div>
+      <div>
+        <label class="block text-sm font-medium">Rotación quincenal (día de la semana inicial)</label>
+        <select id="rotStart" class="px-2 py-1 rounded border bg-white">
+          <option value="0">Lunes</option>
+          <option value="1">Martes</option>
+          <option value="2">Miércoles</option>
+          <option value="3">Jueves</option>
+          <option value="4">Viernes</option>
+        </select>
+        <p class="text-xs text-slate-600">Ej.: 9–10/08 → Martes; 30–31/08 → Miércoles.</p>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-sm font-medium">Minutos día laborable</label>
+          <input id="minLaborable" type="number" class="w-full px-2 py-1 rounded border bg-white">
+          <p class="text-xs text-slate-600">Default 400 (07:30–14:10)</p>
+        </div>
+        <div>
+          <label class="block text-sm font-medium">Minutos finde/festivo</label>
+          <input id="minFinde" type="number" class="w-full px-2 py-1 rounded border bg-white">
+          <p class="text-xs text-slate-600">Default 330 (07:30–13:00)</p>
+        </div>
+      </div>
+      <div class="grid grid-cols-3 gap-3">
+        <div>
+          <label class="block text-sm font-medium">Vacaciones/año</label>
+          <input id="limVac" type="number" class="w-full px-2 py-1 rounded border bg-white">
+        </div>
+        <div>
+          <label class="block text-sm font-medium">Personales/año</label>
+          <input id="limPers" type="number" class="w-full px-2 py-1 rounded border bg-white">
+        </div>
+        <div>
+          <label class="block text-sm font-medium">Moscosos/año</label>
+          <input id="limMos" type="number" class="w-full px-2 py-1 rounded border bg-white">
+        </div>
+      </div>
+      <div>
+        <label class="block text-sm font-medium">Festivos (solo 2025 Madrid)</label>
+        <textarea id="festivosTxt" rows="4" class="w-full px-2 py-1 rounded border bg-white text-xs"></textarea>
+      </div>
+    </div>
+    <div class="p-3 border-t flex gap-2">
+      <button class="px-3 py-2 rounded bg-slate-200 w-full" onclick="resetDefaults()">Restablecer</button>
+      <button class="px-3 py-2 rounded bg-slate-900 text-white w-full" onclick="saveSettings()">Guardar</button>
+    </div>
+  </dialog>
+
+  <!-- Modal Cambios -->
+  <dialog id="swapModal" class="rounded-xl w-11/12 max-w-2xl p-0">
+    <div class="p-4 border-b flex items-center justify-between">
+      <h3 class="text-lg font-semibold">Realizar cambios</h3>
+      <button class="px-3 py-1 rounded bg-slate-100" onclick="closeSwap()">✕</button>
+    </div>
+    <div class="p-4 space-y-5 max-h-[70vh] overflow-auto scrollbar-thin">
+      <div class="bg-slate-50 border rounded-lg p-3">
+        <div class="font-medium mb-2">Cambio de fin de semana</div>
+        <div class="grid md:grid-cols-2 gap-3">
+          <label class="text-sm">Mi finde (sábado) <input id="swMySat" type="date" class="w-full px-2 py-1 rounded border bg-white"></label>
+          <label class="text-sm">Finde del compañero (sábado) <input id="swHisSat" type="date" class="w-full px-2 py-1 rounded border bg-white"></label>
+        </div>
+        <div class="mt-2 flex items-center gap-2">
+          <input id="swWithQ" type="checkbox"><label for="swWithQ" class="text-sm">Con quincenales</label>
+        </div>
+        <div id="swQArea" class="grid md:grid-cols-2 gap-3 mt-2 hidden">
+          <label class="text-sm">Quincenal (semana del finde que vas a trabajar)
+            <select id="swQPre" class="w-full px-2 py-1 rounded border bg-white">
+              <option value="0">Lunes</option><option value="1">Martes</option><option value="2">Miércoles</option><option value="3">Jueves</option><option value="4">Viernes</option>
+            </select>
+          </label>
+          <label class="text-sm">Quincenal (semana siguiente)
+            <select id="swQPost" class="w-full px-2 py-1 rounded border bg-white">
+              <option value="0">Lunes</option><option value="1">Martes</option><option value="2">Miércoles</option><option value="3">Jueves</option><option value="4">Viernes</option>
+            </select>
+          </label>
+        </div>
+        <div class="mt-2">
+          <input id="swNoteW" class="w-full px-2 py-1 rounded border bg-white" placeholder="Nota (opcional)">
+        </div>
+        <div class="mt-2">
+          <button id="btnApplySwapWeekend" class="px-3 py-2 rounded bg-slate-900 text-white">Aplicar cambio de finde</button>
+        </div>
+      </div>
+
+      <div class="bg-slate-50 border rounded-lg p-3">
+        <div class="font-medium mb-2">Cambio de festivo</div>
+        <div class="grid md:grid-cols-2 gap-3">
+          <label class="text-sm">Festivo que cedo <input id="swHolFrom" type="date" class="w-full px-2 py-1 rounded border bg-white"></label>
+          <label class="text-sm">Festivo que trabajo <input id="swHolTo" type="date" class="w-full px-2 py-1 rounded border bg-white"></label>
+        </div>
+        <p class="text-xs text-slate-600 mt-1">Mantiene el crédito (+1) del que cedes (día por día). El nuevo festivo se marca como “trabajado (cambio)” sin sumar de nuevo.</p>
+        <div class="mt-2">
+          <input id="swNoteH" class="w-full px-2 py-1 rounded border bg-white" placeholder="Nota (opcional)">
+        </div>
+        <div class="mt-2">
+          <button id="btnApplySwapHoliday" class="px-3 py-2 rounded bg-slate-900 text-white">Aplicar cambio de festivo</button>
+        </div>
+      </div>
+
+      <div class="bg-slate-50 border rounded-lg p-3">
+        <div class="font-medium mb-2">Cambio de quincenal</div>
+        <div class="grid md:grid-cols-2 gap-3">
+          <label class="text-sm">Mi quincenal actual <input id="swQFrom" type="date" class="w-full px-2 py-1 rounded border bg-white"></label>
+          <label class="text-sm">Nuevo día L–V <input id="swQTo" type="date" class="w-full px-2 py-1 rounded border bg-white"></label>
+        </div>
+        <div class="mt-2">
+          <input id="swNoteQ" class="w-full px-2 py-1 rounded border bg-white" placeholder="Nota (opcional)">
+        </div>
+        <div class="mt-2">
+          <button id="btnApplySwapQuincenal" class="px-3 py-2 rounded bg-slate-900 text-white">Aplicar cambio de quincenal</button>
+        </div>
+      </div>
+
+      <div class="bg-slate-50 border rounded-lg p-3">
+        <div class="font-medium mb-2">Cambios realizados</div>
+        <div id="swapList" class="text-sm space-y-2"></div>
+      </div>
+    </div>
+    <div class="p-3 border-t">
+      <button class="px-3 py-2 rounded bg-slate-900 text-white w-full" onclick="closeSwap()">Cerrar</button>
+    </div>
+  </dialog>
+
+  <script>
+    /* ===================== Utils UI (toasts & confirm) ===================== */
+    function showToast(msg, type='info', ms=2600){
+      const root = document.getElementById('toast-root');
+      const el = document.createElement('div');
+      el.className = `toast ${type}`;
+      el.textContent = msg;
+      root.appendChild(el);
+      setTimeout(()=>{ el.style.opacity='0'; el.style.transform='translateY(-6px)'; }, ms);
+      setTimeout(()=>{ root.removeChild(el); }, ms+300);
+    }
+
+    function uiConfirm(message){
+      return new Promise(res=>{
+        const dlg = document.getElementById('confirmModal');
+        document.getElementById('confirmText').textContent = message;
+        const yes = document.getElementById('confirmYes');
+        const no  = document.getElementById('confirmNo');
+        const cleanup = ()=>{
+          yes.onclick = null; no.onclick = null;
+          dlg.close();
+        };
+        yes.onclick = ()=>{ cleanup(); res(true); };
+        no.onclick  = ()=>{ cleanup(); res(false); };
+        dlg.showModal();
+      });
+    }
+
+    /* ===================== Utilidades de fecha ===================== */
+    const pad = n => n<10?'0'+n:''+n;
+    const toISO = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+    const fromISO = s => { const [y,m,da] = s.split('-').map(Number); return new Date(y,m-1,da); };
+    const addDays = (d,n) => { const c = new Date(d); c.setDate(c.getDate()+n); return c; };
+    const startOfMonth = (y,m) => new Date(y,m,1);
+    const endOfMonth = (y,m) => new Date(y,m+1,0);
+    const monthName = m => ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'][m];
+    const weekday = d => (d.getDay()+6)%7; // 0=L ... 6=D
+    const weeksDiff = (a,b) => Math.floor( ((a - b)/(1000*60*60*24)) / 7 );
+
+    /* ===================== Datos & Storage ===================== */
+    const DEFAULTS = {
+      minLaborable: 400,   // 6h 40m
+      minFinde: 330,       // 5h 30m
+      seedSat: '2025-08-30',
+      rotStart: 2,         // Miércoles
+      limVac: 30, limPers: 3, limMos: 6,
+      festivos2025: [
+        '2025-01-01','2025-01-06','2025-04-17','2025-04-18','2025-05-01','2025-05-02',
+        '2025-07-25','2025-08-15','2025-11-01','2025-12-06','2025-12-08','2025-12-25',
+        '2025-05-15','2025-11-10'
+      ]
+    };
+    const STORAGE_KEY = 'workcal.v3';
+    let state = loadState() || {
+      year: new Date().getFullYear(),
+      month: new Date().getMonth(),
+      overrides: {},   // { iso: { type, mosYear?, holidayWorked?, holidayCreditRetained?, festInVacCount?, overtime:[], earlyLeave:[], usedAccumDay?, usedOTDay?, cobroUsedMin?, swapWeekend?, swapHolidayIn?, swapHolidayOut?, swapQuinIn?, swapQuinOut?, quincenalAccum? } }
+      swaps: [],       // {kind:'weekend'|'festivo'|'quincenal', ...}
+      settings: {...DEFAULTS}
+    };
+    function loadState(){ try{ return JSON.parse(localStorage.getItem(STORAGE_KEY)); }catch(e){ return null; } }
+    function saveState(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+
+    /* ===================== Patrón base ===================== */
+    function isFestivo(date){
+      if(date.getFullYear()!==2025) return false;
+      return state.settings.festivos2025.includes(toISO(date));
+    }
+    function saturdayOfWeekend(d){
+      const wd = d.getDay(); // 6= Sábado, 0=Domingo
+      if (wd===6) return new Date(d);
+      if (wd===0) return addDays(d,-1);
+      return null;
+    }
+    function isWorkedWeekendByPattern(sat){
+      const seed = fromISO(state.settings.seedSat);
+      const w = weeksDiff(sat, seed);
+      return w % 3 === 0;
+    }
+    function quincenalWeekdayIndexFor(satWorked){
+      const seed = fromISO(state.settings.seedSat);
+      const w = weeksDiff(satWorked, seed);
+      const steps = Math.trunc(w/3);
+      return ((state.settings.rotStart + steps) % 5 + 5) % 5; // 0..4
+    }
+    function compDaysForWorkedWeekendDefault(satWorked){
+      const mondayOfWeek = addDays(satWorked, -weekday(satWorked));
+      const idx = quincenalWeekdayIndexFor(satWorked);
+      const pre  = addDays(mondayOfWeek, idx);
+      const post = addDays(mondayOfWeek, 7 + idx);
+      return [pre, post];
+    }
+
+    /* ===================== Helpers HE / SAL / Cobro ===================== */
+    function ensureOv(iso){
+      if(!state.overrides[iso]) state.overrides[iso] = {};
+      const ov = state.overrides[iso];
+      if(!ov.overtime) ov.overtime = [];   // HE
+      if(!ov.earlyLeave) ov.earlyLeave = [];
+      return ov;
+    }
+    function bankHEYear(year){
+      let saldo = 0;
+      for(const [iso,ov] of Object.entries(state.overrides)){
+        if(!iso.startsWith(year+'-')) continue;
+        saldo += (ov.overtime||[]).reduce((a,b)=>a+(b.min||0),0);
+      }
+      return saldo;
+    }
+    function spendHE(year, minutes){
+      let restante = minutes;
+      const allDates = Object.keys(state.overrides).filter(k=>k.startsWith(year+'-')).sort();
+      for(const iso of allDates){
+        const ov = state.overrides[iso];
+        if(!ov || !ov.overtime || !ov.overtime.length) continue;
+        for(const e of ov.overtime){
+          if(restante<=0) break;
+          const take = Math.min(e.min, restante);
+          e.min -= take;
+          restante -= take;
+        }
+        ov.overtime = ov.overtime.filter(e=>e.min>0);
+        if(restante<=0) break;
+      }
+      return restante===0;
+    }
+    function addHEMinutes(iso, minutes, why='Ajuste'){
+      const ov = ensureOv(iso);
+      ov.overtime.push({min: minutes, why});
+    }
+    function monthlyCobroUsed(yyyyMM){
+      let s=0;
+      for(const [iso,ov] of Object.entries(state.overrides)){
+        if(iso.slice(0,7)===yyyyMM) s += (ov.cobroUsedMin||0);
+      }
+      return s;
+    }
+
+    /* ===================== Swaps ===================== */
+    function openSwap(){
+      const dlg = document.getElementById('swapModal');
+      document.getElementById('swMySat').value = '';
+      document.getElementById('swHisSat').value = '';
+      document.getElementById('swWithQ').checked = false;
+      document.getElementById('swQArea').classList.add('hidden');
+      document.getElementById('swQPre').value = '1';
+      document.getElementById('swQPost').value = '1';
+      document.getElementById('swHolFrom').value = '';
+      document.getElementById('swHolTo').value = '';
+      document.getElementById('swQFrom').value = '';
+      document.getElementById('swQTo').value = '';
+      renderSwapList();
+      dlg.showModal();
+    }
+    function closeSwap(){ document.getElementById('swapModal').close(); }
+    document.getElementById('swWithQ').onchange = (e)=>{
+      document.getElementById('swQArea').classList.toggle('hidden', !e.target.checked);
+    };
+    function renderSwapList(){
+      const box = document.getElementById('swapList');
+      box.innerHTML = '';
+      state.swaps.forEach((sw, i)=>{
+        let txt = '';
+        if(sw.kind==='weekend'){
+          txt = `Finde ${sw.giveSat} ↔ ${sw.takeSat} ${sw.withQuincenal?'(con quincenales '+['L','M','X','J','V'][sw.takePreIdx]+' y '+['L','M','X','J','V'][sw.takePostIdx]+')':''}`;
+        }else if(sw.kind==='festivo'){
+          txt = `Festivo ${sw.from} → ${sw.to}`;
+        }else if(sw.kind==='quincenal'){
+          txt = `Quincenal ${sw.from} → ${sw.to}`;
+        }
+        const line = document.createElement('div');
+        line.innerHTML = `${txt}${sw.note?` — ${sw.note}`:''} <button class="underline ml-2" onclick="delSwap(${i})">Eliminar</button>`;
+        box.appendChild(line);
+      });
+    }
+    function delSwap(i){
+      const sw = state.swaps[i];
+      if(sw.kind==='weekend'){
+        const s1 = fromISO(sw.giveSat); const s2 = fromISO(sw.takeSat);
+        [toISO(s1), toISO(addDays(s1,1)), toISO(s2), toISO(addDays(s2,1))].forEach(d=>{
+          const ov = state.overrides[d]; if(ov){ delete ov.swapWeekend; if(Object.keys(ov).length===0) delete state.overrides[d]; }
+        });
+      }else if(sw.kind==='festivo'){
+        const o1 = ensureOv(sw.from); delete o1.swapHolidayOut;
+        const o2 = ensureOv(sw.to);   delete o2.swapHolidayIn;
+      }else if(sw.kind==='quincenal'){
+        const of = ensureOv(sw.from); delete of.swapQuinOut;
+        const ot = ensureOv(sw.to);   delete ot.swapQuinIn;
+      }
+      state.swaps.splice(i,1);
+      saveState(); renderSwapList(); buildMonth();
+    }
+
+    document.getElementById('btnApplySwapWeekend').onclick = ()=>{
+      const mySat = (document.getElementById('swMySat').value||'').trim();
+      const hisSat= (document.getElementById('swHisSat').value||'').trim();
+      const withQ = document.getElementById('swWithQ').checked;
+      const qPre  = parseInt(document.getElementById('swQPre').value,10);
+      const qPost = parseInt(document.getElementById('swQPost').value,10);
+      const note  = document.getElementById('swNoteW').value||'';
+      if(!mySat || !hisSat){ showToast('Indica ambos sábados.','error'); return; }
+      if(fromISO(mySat).getDay()!==6 || fromISO(hisSat).getDay()!==6){ showToast('Las fechas deben ser sábado.','error'); return; }
+      state.swaps.push({kind:'weekend', giveSat:mySat, takeSat:hisSat, withQuincenal:withQ, takePreIdx:qPre, takePostIdx:qPost, note});
+      [mySat, toISO(addDays(fromISO(mySat),1))].forEach(d=>{ const ov=ensureOv(d); ov.swapWeekend='out'; });
+      [hisSat, toISO(addDays(fromISO(hisSat),1))].forEach(d=>{ const ov=ensureOv(d); ov.swapWeekend='in'; });
+      saveState(); renderSwapList(); buildMonth();
+      showToast('Cambio de finde aplicado','success');
+    };
+
+    document.getElementById('btnApplySwapHoliday').onclick = ()=>{
+      const from = (document.getElementById('swHolFrom').value||'').trim();
+      const to   = (document.getElementById('swHolTo').value||'').trim();
+      const note = document.getElementById('swNoteH').value||'';
+      if(!from || !to){ showToast('Indica ambos festivos.','error'); return; }
+      if(!isFestivo(fromISO(from)) || !isFestivo(fromISO(to))){ showToast('Ambas fechas deben ser festivos.','error'); return; }
+      state.swaps.push({kind:'festivo', from, to, note});
+      const ovFrom = ensureOv(from);
+      if(ovFrom.holidayWorked){ delete ovFrom.holidayWorked; }
+      ovFrom.holidayCreditRetained = true;
+      ovFrom.swapHolidayOut = true;
+      const ovTo = ensureOv(to);
+      ovTo.swapHolidayIn = true; // visual, no suma
+      saveState(); renderSwapList(); buildMonth();
+      showToast('Cambio de festivo aplicado','success');
+    };
+
+    document.getElementById('btnApplySwapQuincenal').onclick = ()=>{
+      const from = (document.getElementById('swQFrom').value||'').trim();
+      const to   = (document.getElementById('swQTo').value||'').trim();
+      const note = document.getElementById('swNoteQ').value||'';
+      if(!from || !to){ showToast('Indica ambos días L–V.','error'); return; }
+      const dFrom=fromISO(from), dTo=fromISO(to);
+      if(weekday(dFrom)>4 || weekday(dTo)>4){ showToast('Los quincenales deben ser L–V.','error'); return; }
+      state.swaps.push({kind:'quincenal', from, to, note});
+      ensureOv(from).swapQuinOut = true;
+      ensureOv(to).swapQuinIn = true;
+      saveState(); renderSwapList(); buildMonth();
+      showToast('Cambio de quincenal aplicado','success');
+    };
+
+    /* ===================== Construcción mensual (con swaps) ===================== */
+    const selYear  = document.getElementById('selYear');
+    const selMonth = document.getElementById('selMonth');
+    const grid = document.getElementById('grid');
+    const labelMonth = document.getElementById('labelMonth');
+    const labelHint  = document.getElementById('labelHint');
+
+    function fillSelectors(){
+      selYear.innerHTML = '';
+      for(let y=2024; y<=2027; y++){
+        const opt = document.createElement('option');
+        opt.value = y; opt.textContent = y;
+        if(y===state.year) opt.selected = true;
+        selYear.appendChild(opt);
+      }
+      selMonth.innerHTML = '';
+      for(let m=0;m<12;m++){
+        const opt = document.createElement('option');
+        opt.value = m; opt.textContent = pad(m+1)+' - '+monthName(m);
+        if(m===state.month) opt.selected = true;
+        selMonth.appendChild(opt);
+      }
+    }
+
+    // Worked Saturdays set (pattern +/- swaps)
+    function workedSaturdaySet(rangeStart, rangeEnd){
+      const set = new Set();
+      for(let d=new Date(rangeStart); d<=rangeEnd; d=addDays(d,1)){
+        if(d.getDay()===6 && isWorkedWeekendByPattern(d)) set.add(toISO(d));
+      }
+      // swaps: remove give, add take
+      for(const sw of state.swaps){
+        if(sw.kind!=='weekend') continue;
+        set.delete(sw.giveSat);
+        set.add(sw.takeSat);
+      }
+      return set;
+    }
+
+    // Quincenales calculados con contadores (para no borrar por coincidencias)
+    function computeQuincenalSet(y,m){
+      const d1 = startOfMonth(y,m), dN = endOfMonth(y,m);
+      const scanStart = addDays(d1,-35), scanEnd = addDays(dN,35);
+      const wkSet = workedSaturdaySet(scanStart, scanEnd);
+
+      // mapa con contadores por día
+      const counts = new Map();
+      const inc = iso => counts.set(iso, (counts.get(iso)||0)+1);
+      const dec = iso => counts.set(iso, Math.max(0,(counts.get(iso)||0)-1));
+
+      // 1) por defecto: todos los worked saturdays → pre/post
+      for(const satISO of wkSet){
+        const [pre,post] = compDaysForWorkedWeekendDefault(fromISO(satISO));
+        inc(toISO(pre)); inc(toISO(post));
+      }
+      // 2) swaps de finde con quincenales: sustituir los del finde que TRABAJAS por los que te dieron,
+      //    y quitar los del finde que CEDES (pero sin llevar contadores por debajo de 0)
+      for(const sw of state.swaps){
+        if(sw.kind!=='weekend') continue;
+        // quitar quincenales del finde que cedo si es "con quincenales"
+        if(sw.withQuincenal){
+          const [p1,p2] = compDaysForWorkedWeekendDefault(fromISO(sw.giveSat));
+          dec(toISO(p1)); dec(toISO(p2));
+        }
+      }
+      for(const sw of state.swaps){
+        if(sw.kind!=='weekend') continue;
+        if(sw.withQuincenal){
+          // en el finde que tomo, sustituir default por los índices que me han pasado:
+          const sat = fromISO(sw.takeSat);
+          const monday = addDays(sat, -weekday(sat));
+          const def = compDaysForWorkedWeekendDefault(sat);
+          // quita default de ese finde
+          dec(toISO(def[0])); dec(toISO(def[1]));
+          // añade los elegidos
+          const pre  = toISO(addDays(monday, sw.takePreIdx));
+          const post = toISO(addDays(monday, 7 + sw.takePostIdx));
+          inc(pre); inc(post);
+        }
+      }
+      // 3) cambios sueltos de quincenal
+      for(const sw of state.swaps){
+        if(sw.kind==='quincenal'){
+          dec(sw.from);
+          inc(sw.to);
+        }
+      }
+      // 4) construir set con count>0
+      const qSet = new Set();
+      for(const [iso,c] of counts.entries()){
+        if(c>0) qSet.add(iso);
+      }
+      return qSet;
+    }
+
+    function baseStatus(dateISO){
+      const d = fromISO(dateISO);
+      if(isFestivo(d)) return 'festivo';
+      const wd = d.getDay();
+      if(wd===0 || wd===6){
+        const sat = saturdayOfWeekend(d);
+        const worked = workedSaturdaySet(addDays(sat,-1), addDays(sat,1)).has(toISO(sat));
+        return worked ? 'weekend-work' : 'weekend-off';
+      }
+      return 'laborable';
+    }
+
+    function buildMonth(){
+      fillSelectors();
+      const y = state.year, m=state.month;
+      labelMonth.textContent = `${monthName(m)} ${y}`;
+      labelHint.textContent  = `Horario: L–V 07:30–14:10 · Finde/festivo 07:30–13:00 · Patrón finde 1/3 (semilla ${state.settings.seedSat})`;
+
+      grid.innerHTML = '';
+      const d1 = startOfMonth(y,m);
+      const dN = endOfMonth(y,m);
+      const startPad = (weekday(d1)+7)%7;
+      for(let i=0;i<startPad;i++){
+        const cell = document.createElement('div');
+        cell.className = 'bg-slate-50 h-28 cell';
+        grid.appendChild(cell);
+      }
+
+      // Quincenales del mes (con contadores robustos)
+      const quincenalSet = computeQuincenalSet(y,m);
+
+      for(let d=new Date(d1); d<=dN; d=addDays(d,1)){
+        const iso = toISO(d);
+        const base = baseStatus(iso);
+        const ov = state.overrides[iso] || {};
+        const isQuincenal = quincenalSet.has(iso);
+        let cls='c-blanco', title=[], badges=[];
+
+        // Capas
+        if(ov.type==='vacaciones') { cls='c-vacaciones'; title.push('Vacaciones'); }
+        else if(ov.type==='personal') { cls='c-personal'; title.push('Día personal'); }
+        else if(ov.type==='moscoso') { cls='c-moscoso'; title.push(`Moscoso ${ov.mosYear?`(${ov.mosYear})`:''}`); }
+        else if(ov.type==='baja') { cls='c-baja'; title.push('Baja médica'); }
+        else {
+          if(base==='festivo'){
+            if(ov.holidayWorked) { cls='c-festivo-work'; title.push('Festivo trabajado'); }
+            else if(ov.swapHolidayIn){ cls='c-festivo-work'; title.push('Festivo trabajado (cambio)'); badges.push('CAMBIO'); }
+            else { cls='c-blanco'; title.push('Festivo'); }
+          } else if(base==='weekend-work'){
+            cls='c-weekend-work'; title.push('Finde que trabajas');
+            if(ov.swapWeekend==='in') badges.push('CAMBIO');
+            if(ov.swapWeekend==='out') { cls='c-blanco'; title=['Finde (cedido)']; badges.push('CAMBIO'); }
+          } else if(base==='laborable'){
+            if(isQuincenal){
+              if(ov.quincenalAccum){ cls='c-trabajo'; title.push('Quincenal acumulado (trabajado)'); badges.push('ACUM+1'); }
+              else if(ov.swapQuinIn){ cls='c-quincenal'; title.push('Quincenal (cambio)'); badges.push('CAMBIO'); }
+              else if(ov.swapQuinOut){ cls='c-blanco'; title.push('Quincenal (cedido)'); badges.push('CAMBIO'); }
+              else { cls='c-quincenal'; title.push('Quincenal (libre)'); }
+            } else {
+              cls='c-trabajo'; title.push('Laborable');
+            }
+          } else {
+            cls='c-blanco'; title.push('Finde libre');
+          }
+        }
+
+        // Badges HE / SAL / usos / crédito festivo retenido
+        const heMin = (ov.overtime||[]).reduce((a,b)=>a+(b.min||0),0);
+        if(heMin>0){ badges.push(`HE ${Math.floor(heMin/60)}h ${pad(heMin%60)}m`); }
+        const salMin = (ov.earlyLeave||[]).reduce((a,b)=>a+(b.min||0),0);
+        if(salMin>0){ badges.push(`SAL -${Math.floor(salMin/60)}h ${pad(salMin%60)}m`); }
+
+        if(ov.usedAccumDay){ badges.push('LIBRE por acumulado'); cls='c-libre-banco'; }
+        if(ov.usedOTDay){ badges.push('LIBRE por HE'); cls='c-libre-banco'; }
+        if(ov.cobroUsedMin){ badges.push('Cobro -1h'); }
+        if(ov.holidayCreditRetained && base==='festivo'){ badges.push('Crédito retenido'); }
+
+        const cell = document.createElement('div');
+        cell.className = `cell p-2 ${cls}`;
+        cell.onclick = () => openDay(iso, {isQuincenal, base});
+        cell.innerHTML = `
+          <div class="flex items-start justify-between">
+            <div class="text-sm font-medium">${d.getDate()}</div>
+            <div class="flex gap-1">${badges.map(b=>`<span class="badge badge-dark">${b}</span>`).join('')}</div>
+          </div>
+          <div class="mt-1 text-xs text-slate-700">${title.join(' · ')}</div>
+        `;
+        grid.appendChild(cell);
+      }
+
+      updateCounters();
+      saveState();
+    }
+
+    /* ===================== Contadores (incluye festivo fin de semana no trabajado) ===================== */
+    function usedMosForYear(y){
+      let c=0;
+      for(const [iso,ov] of Object.entries(state.overrides)){
+        if(ov.type!=='moscoso') continue;
+        const srcYear = ov.mosYear ?? parseInt(iso.slice(0,4),10);
+        if(srcYear===y) c++;
+      }
+      return c;
+    }
+
+    function totals(){
+      const year = state.year;
+      // Contadores “por overrides”
+      let vac=0,pers=0,mos=0;
+      let accQ=0, accFestWork=0, accFestVac=0; // + nuevo:
+      let accFestWeekend=0;
+      let heYear=0, heMonth=0;
+
+      const monthStr = pad(state.month+1);
+      for(const [iso,ov] of Object.entries(state.overrides)){
+        const y = parseInt(iso.slice(0,4),10);
+
+        if(ov.type==='vacaciones' && y===year) vac++;
+        if(ov.type==='personal'   && y===year) pers++;
+        if(ov.type==='moscoso' && (ov.mosYear??y)===year) mos++;
+
+        if(y===year){
+          if(ov.quincenalAccum) accQ++;
+          if(ov.holidayWorked || ov.holidayCreditRetained) accFestWork++;
+          if(ov.festInVacCount) accFestVac += ov.festInVacCount;
+
+          const sumHE = (ov.overtime||[]).reduce((a,b)=>a+(b.min||0),0);
+          heYear += sumHE;
+          if(iso.slice(0,7)===`${year}-${monthStr}`) heMonth += sumHE;
+        }
+      }
+
+      // Escaneo del año completo para festivo fin de semana no trabajado
+      const jan1 = new Date(year,0,1), dec31 = new Date(year,11,31);
+      const quincenalCache = new Map(); // month -> Set
+      for(let m=0;m<12;m++) quincenalCache.set(m, computeQuincenalSet(year,m));
+      for(let d=new Date(jan1); d<=dec31; d=addDays(d,1)){
+        if(!isFestivo(d)) continue;
+        const wd = d.getDay();
+        if(wd===6 || wd===0){ // sáb o dom
+          const iso = toISO(d);
+          const ov = state.overrides[iso] || {};
+          const base = baseStatus(iso); // weekend-work / weekend-off (o festivo base, da igual, es finde)
+          const isWorked = !!ov.holidayWorked; // si lo marcaste como trabajado, NO cuenta aquí
+          // si NO lo trabajas, lo contamos 1 vez:
+          if(!isWorked){
+            accFestWeekend++;
+          }
+        }
+      }
+
+      const accTotal = accQ + accFestWork + accFestVac + accFestWeekend;
+      return {vac,pers,mos,accQ,accFestWork,accFestVac,accFestWeekend,accTotal,heYear,heMonth};
+    }
+
+    function updateCounters(){
+      const t = totals();
+      document.getElementById('vacCounter').textContent = `${t.vac}/`+state.settings.limVac;
+      document.getElementById('persCounter').textContent = `${t.pers}/`+state.settings.limPers;
+
+      const y = state.year;
+      const usedPrev = usedMosForYear(y-1);
+      const availPrev = Math.max(0, state.settings.limMos - usedPrev);
+      const now = new Date(state.year, state.month, 1);
+      const showCarry = now.getMonth()<=2; // Enero..Marzo
+      document.getElementById('mosCounter').textContent  = `${t.mos}/`+state.settings.limMos;
+      document.getElementById('mosHint').textContent = showCarry ? `Año prev.: queda ${availPrev}` : '';
+
+      document.getElementById('accumTotal').textContent  = `${t.accTotal} días`;
+      document.getElementById('accumBreakdown').textContent = `Quincenal: ${t.accQ} · Festivo trab.: ${t.accFestWork} · Festivo en vac.: ${t.accFestVac} · Festivo fin. no trab.: ${t.accFestWeekend}`;
+      document.getElementById('extraTotal').textContent  = `${Math.floor(t.heYear/60)}h ${pad(t.heYear%60)}m`;
+      document.getElementById('extraMonthly').textContent= `HE este mes: ${Math.floor(t.heMonth/60)}h ${pad(t.heMonth%60)}m`;
+    }
+
+    /* ===================== Modal Día (acciones) ===================== */
+    const dayModal = document.getElementById('dayModal');
+    let modalISO = null;
+
+    function openDay(iso, meta){
+      modalISO = iso;
+      const d = fromISO(iso);
+      document.getElementById('modalDate').textContent = iso + ' · ' + ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'][weekday(d)];
+      document.getElementById('modalTitle').textContent = 'Acciones para el día';
+      document.getElementById('modalBadges').innerHTML = '';
+      document.getElementById('listaOT').innerHTML = '';
+      document.getElementById('listaSAL').innerHTML = '';
+      document.getElementById('inpH').value = '';
+      document.getElementById('inpM').value = '';
+      document.getElementById('inpMotivo').value = '';
+      document.getElementById('inpSH').value = '';
+      document.getElementById('inpSM').value = '';
+      document.getElementById('inpSMotivo').value = '';
+      document.getElementById('inpRangoIni').value = iso;
+      document.getElementById('inpRangoFin').value = iso;
+
+      const festDiv = document.getElementById('modalFestivo');
+      festDiv.classList.toggle('hidden', !isFestivo(d));
+      const quinDiv = document.getElementById('modalQuincenal');
+      quinDiv.classList.toggle('hidden', !meta.isQuincenal);
+
+      const ov = ensureOv(iso);
+      (ov.overtime||[]).forEach((e,i)=>{
+        const row = document.createElement('div');
+        row.innerHTML = `<span class="badge badge-soft">${Math.floor(e.min/60)}h ${pad(e.min%60)}m</span> ${e.why||''}
+                         <button class="ml-2 text-xs underline" onclick="delOT(${i})">quitar</button>`;
+        document.getElementById('listaOT').appendChild(row);
+      });
+      (ov.earlyLeave||[]).forEach((e,i)=>{
+        const row = document.createElement('div');
+        row.innerHTML = `<span class="badge badge-soft">- ${Math.floor(e.min/60)}h ${pad(e.min%60)}m</span> ${e.why||''}
+                         <button class="ml-2 text-xs underline" onclick="delSAL(${i})">quitar</button>`;
+        document.getElementById('listaSAL').appendChild(row);
+      });
+
+      document.getElementById('btnFestivoTrabajado').onclick = ()=>{ setHolidayWorked(true); };
+      document.getElementById('btnFestivoNoTrabajo').onclick  = ()=>{ setHolidayWorked(false); };
+      document.getElementById('btnAcumQuincenal').onclick = ()=>{ setQuincenalAccum(true); };
+      document.getElementById('btnLiberarQuincenal').onclick = ()=>{ setQuincenalAccum(false); };
+      document.getElementById('btnAddOT').onclick = addOT;
+      document.getElementById('btnAddSAL').onclick = addSAL;
+      document.getElementById('btnRangoVac').onclick = applyVacRange;
+      document.getElementById('btnUsarAcum').onclick = ()=>useAccumDay();
+      document.getElementById('btnUsarOTdia').onclick = ()=>useHEDay();
+
+      const yyyyMM = iso.slice(0,7);
+      const used = monthlyCobroUsed(yyyyMM);
+      document.getElementById('lblCobro').textContent = `usado ${used}m / 60m este mes`;
+      document.getElementById('btnCobro').textContent = ov.cobroUsedMin ? 'Quitar 1h de cobro aquí' : 'Usar 1h de cobro este mes';
+      document.getElementById('btnCobro').onclick = ()=>{
+        const yM = modalISO.slice(0,7);
+        const cur = monthlyCobroUsed(yM);
+        if(ov.cobroUsedMin){
+          ov.cobroUsedMin = 0; showToast('Cobro liberado','info');
+        }else{
+          if(cur >= 60){ showToast('Ya has usado 60 minutos de cobro este mes.','error'); return; }
+          ov.cobroUsedMin = Math.min(60 - cur, 60);
+          showToast('Cobro usado (-1h)','success');
+        }
+        saveState(); openDay(modalISO, meta);
+      };
+
+      dayModal.showModal();
+    }
+    function closeDay(){ dayModal.close(); buildMonth(); }
+
+    function setHolidayWorked(flag){
+      const ov = ensureOv(modalISO);
+      const d = fromISO(modalISO);
+      if(!isFestivo(d)) return;
+      ov.holidayWorked = !!flag;
+      delete ov.swapHolidayIn;
+      saveState(); closeDay();
+    }
+    function setQuincenalAccum(flag){
+      const ov = ensureOv(modalISO);
+      ov.quincenalAccum = !!flag;
+      saveState(); closeDay();
+    }
+
+    function addOT(){
+      const h = parseInt(document.getElementById('inpH').value||'0',10);
+      const m = parseInt(document.getElementById('inpM').value||'0',10);
+      const why = document.getElementById('inpMotivo').value||'';
+      const min = (isNaN(h)?0:h)*60 + (isNaN(m)?0:m);
+      if(min<=0){ showToast('Introduce al menos 1 minuto.','error'); return; }
+      const ov = ensureOv(modalISO);
+      ov.overtime.push({min,why});
+      saveState(); openDay(modalISO, {isQuincenal:false, base:baseStatus(modalISO)});
+      showToast('HE añadidas','success');
+    }
+    function delOT(i){
+      const ov = ensureOv(modalISO);
+      ov.overtime.splice(i,1);
+      saveState(); openDay(modalISO, {isQuincenal:false, base:baseStatus(modalISO)});
+      showToast('HE eliminadas','info');
+    }
+
+    function addSAL(){
+      const h = parseInt(document.getElementById('inpSH').value||'0',10);
+      const m = parseInt(document.getElementById('inpSM').value||'0',10);
+      const why = document.getElementById('inpSMotivo').value||'';
+      const min = (isNaN(h)?0:h)*60 + (isNaN(m)?0:m);
+      if(min<=0){ showToast('Introduce al menos 1 minuto.','error'); return; }
+      const year = state.year;
+      const saldo = bankHEYear(year);
+      if(saldo < min){ showToast(`No hay HE suficientes (${Math.floor(saldo/60)}h ${pad(saldo%60)}m).`,'error'); return; }
+      if(!spendHE(year, min)){ showToast('No se ha podido descontar del banco de HE.','error'); return; }
+      const ov = ensureOv(modalISO);
+      ov.earlyLeave.push({min,why});
+      saveState(); openDay(modalISO, {isQuincenal:false, base:baseStatus(modalISO)});
+      showToast('Salida anticipada registrada','success');
+    }
+    function delSAL(i){
+      const ov = ensureOv(modalISO);
+      const item = ov.earlyLeave[i];
+      if(item){
+        addHEMinutes(modalISO, item.min, 'Reintegro SAL');
+        ov.earlyLeave.splice(i,1);
+      }
+      saveState(); openDay(modalISO, {isQuincenal:false, base:baseStatus(modalISO)});
+      showToast('Salida anticipada eliminada (HE reintegradas)','info');
+    }
+
+    async function markMoscoso(){
+      const iso = modalISO;
+      const date = fromISO(iso);
+      const y = parseInt(iso.slice(0,4),10);
+      let targetYear = y;
+      if(date.getMonth()<=2){ // enero-marzo
+        const ok = await uiConfirm('¿Usar MOSCOSO del año anterior? (solo disponible hasta 31 de marzo)');
+        targetYear = ok ? (y-1) : y;
+      }
+      if(!canAddMark('moscoso', 1, targetYear)){ return; }
+      const ov = ensureOv(iso);
+      ov.type = 'moscoso';
+      ov.mosYear = targetYear;
+      saveState(); closeDay();
+      showToast(`Moscoso asignado a ${targetYear}`,'success');
+    }
+
+    function markSingle(type){
+      if(!['vacaciones','personal','baja'].includes(type)) return;
+      if(!canAddMark(type, 1)){ return; }
+      const ov = ensureOv(modalISO);
+      ov.type = type;
+      saveState(); closeDay();
+      showToast(`Marcado: ${type}`,'success');
+    }
+    function clearMarks(){
+      const ov = ensureOv(modalISO);
+      delete ov.type; delete ov.usedAccumDay; delete ov.usedOTDay; if(ov.mosYear) delete ov.mosYear;
+      saveState(); closeDay();
+      showToast('Marcas eliminadas','info');
+    }
+
+    function applyVacRange(){
+      const a = document.getElementById('inpRangoIni').value;
+      const b = document.getElementById('inpRangoFin').value;
+      if(!a || !b){ showToast('Indica rango completo.','error'); return; }
+      const dA = fromISO(a), dB = fromISO(b);
+      const start = dA<dB?dA:dB, end = dA<dB?dB:dA;
+      const n = Math.floor((end - start)/(1000*60*60*24))+1;
+      if(!canAddMark('vacaciones', n)){ return; }
+      let festCount = 0;
+      for(let d = new Date(start); d<=end; d=addDays(d,1)){
+        const iso = toISO(d);
+        const ov = ensureOv(iso);
+        ov.type='vacaciones';
+        if(isFestivo(d)) festCount++;
+      }
+      const ovEnd = ensureOv(toISO(end));
+      ovEnd.festInVacCount = (ovEnd.festInVacCount||0) + festCount;
+      saveState(); closeDay();
+      showToast('Vacaciones aplicadas al rango','success');
+    }
+
+    function canAddMark(type, nDays, forcedYear=null){
+      const t = totals();
+      if(type==='vacaciones' && (t.vac + nDays) > state.settings.limVac){
+        showToast(`Te pasas de vacaciones (${t.vac}/${state.settings.limVac}).`,'error'); return false;
+      }
+      if(type==='personal' && (t.pers + nDays) > state.settings.limPers){
+        showToast(`Te pasas de personales (${t.pers}/${state.settings.limPers}).`,'error'); return false;
+      }
+      if(type==='moscoso'){
+        const y = forcedYear ?? state.year;
+        const used = usedMosForYear(y);
+        if((used + nDays) > state.settings.limMos){
+          showToast(`Te pasas de moscosos del año ${y} (${used}/${state.settings.limMos}).`,'error'); return false;
+        }
+      }
+      return true;
+    }
+
+    function useAccumDay(){
+      const t = totals();
+      if(t.accTotal<=0){ showToast('No tienes días acumulados disponibles.','error'); return; }
+      const ov = ensureOv(modalISO);
+      ov.usedAccumDay = true;
+      saveState(); closeDay();
+      showToast('Día libre por acumulado aplicado','success');
+    }
+    function useHEDay(){
+      const need = state.settings.minLaborable;
+      const year = state.year;
+      const saldo = bankHEYear(year);
+      if(saldo < need){ showToast(`No tienes suficientes HE (${Math.floor(saldo/60)}h ${pad(saldo%60)}m) para 1 día (${Math.floor(need/60)}h ${pad(need%60)}m).`,'error'); return; }
+      if(!spendHE(year, need)){ showToast('No se ha podido descontar del banco de HE.','error'); return; }
+      const ov = ensureOv(modalISO);
+      ov.usedOTDay = true;
+      saveState(); closeDay();
+      showToast('Día libre por HE aplicado','success');
+    }
+
+    /* ===================== Navegación & Ajustes ===================== */
+    document.getElementById('btnPrev').onclick = ()=>{ state.month--; if(state.month<0){state.month=11; state.year--;} buildMonth(); };
+    document.getElementById('btnNext').onclick = ()=>{ state.month++; if(state.month>11){state.month=0; state.year++;} buildMonth(); };
+    document.getElementById('btnToday').onclick= ()=>{ const d=new Date(); state.year=d.getFullYear(); state.month=d.getMonth(); buildMonth(); };
+    selYear.onchange = e=>{ state.year=parseInt(e.target.value,10); buildMonth(); };
+    selMonth.onchange= e=>{ state.month=parseInt(e.target.value,10); buildMonth(); };
+
+    const settingsModal = document.getElementById('settingsModal');
+    document.getElementById('btnSettings').onclick = ()=>{
+      const s = state.settings;
+      document.getElementById('seedSat').value = s.seedSat;
+      document.getElementById('rotStart').value = s.rotStart;
+      document.getElementById('minLaborable').value = s.minLaborable;
+      document.getElementById('minFinde').value = s.minFinde;
+      document.getElementById('limVac').value = s.limVac;
+      document.getElementById('limPers').value = s.limPers;
+      document.getElementById('limMos').value = s.limMos;
+      document.getElementById('festivosTxt').value = s.festivos2025.join('\n');
+      settingsModal.showModal();
+    };
+    function closeSettings(){ settingsModal.close(); }
+    function resetDefaults(){
+      state.settings = {...DEFAULTS};
+      saveState(); document.getElementById('btnSettings').click();
+      showToast('Ajustes restablecidos','info');
+    }
+    function saveSettings(){
+      const s = state.settings;
+      s.seedSat = document.getElementById('seedSat').value || s.seedSat;
+      s.rotStart = parseInt(document.getElementById('rotStart').value,10);
+      s.minLaborable = parseInt(document.getElementById('minLaborable').value,10);
+      s.minFinde     = parseInt(document.getElementById('minFinde').value,10);
+      s.limVac = parseInt(document.getElementById('limVac').value,10);
+      s.limPers= parseInt(document.getElementById('limPers').value,10);
+      s.limMos = parseInt(document.getElementById('limMos').value,10);
+      s.festivos2025 = document.getElementById('festivosTxt').value.split('\n').map(x=>x.trim()).filter(Boolean);
+      saveState(); closeSettings(); buildMonth();
+      showToast('Ajustes guardados','success');
+    }
+
+    /* ===================== Cambios (abrir modal) ===================== */
+    document.getElementById('btnSwaps').onclick = openSwap;
+
+    /* ===================== Exportar PDF anual ===================== */
+    function renderMiniMonth(year, month, quincenalSet){
+      // Genera un mini-calendario (tabla simple) del mes completo
+      const container = document.createElement('div');
+      container.className = 'bg-white rounded-xl shadow p-3';
+      const title = document.createElement('div');
+      title.className = 'font-semibold mb-2';
+      title.textContent = `${monthName(month)} ${year}`;
+      container.appendChild(title);
+
+      const grid = document.createElement('div');
+      grid.className = 'grid grid-cols-7 gap-px bg-slate-200';
+      const heads = ['L','M','X','J','V','S','D'];
+      heads.forEach(h=>{
+        const hd=document.createElement('div'); hd.className='bg-slate-100 text-center py-1 text-xs font-medium'; hd.textContent=h; grid.appendChild(hd);
+      });
+
+      const d1 = startOfMonth(year,month);
+      const dN = endOfMonth(year,month);
+      const startPad = (weekday(d1)+7)%7;
+      for(let i=0;i<startPad;i++){
+        const cell = document.createElement('div');
+        cell.className = 'bg-slate-50 h-16';
+        grid.appendChild(cell);
+      }
+      for(let d=new Date(d1); d<=dN; d=addDays(d,1)){
+        const iso = toISO(d);
+        const base = baseStatus(iso);
+        const ov = state.overrides[iso] || {};
+        const isQ = quincenalSet.has(iso);
+        let cls='c-blanco', txt='', badges=[];
+        if(ov.type==='vacaciones') { cls='c-vacaciones'; txt='Vacaciones'; }
+        else if(ov.type==='personal') { cls='c-personal'; txt='Personal'; }
+        else if(ov.type==='moscoso') { cls='c-moscoso'; txt='Moscoso'; }
+        else if(ov.type==='baja') { cls='c-baja'; txt='Baja'; }
+        else {
+          if(base==='festivo'){
+            if(ov.holidayWorked) { cls='c-festivo-work'; txt='Festivo trab.'; }
+            else if(ov.swapHolidayIn){ cls='c-festivo-work'; txt='Festivo (cambio)'; }
+            else { cls='c-blanco'; txt='Festivo'; }
+          } else if(base==='weekend-work'){
+            cls='c-weekend-work'; txt='Finde trabajas';
+            if(ov.swapWeekend==='out'){ cls='c-blanco'; txt='Finde (cedido)'; }
+          } else if(base==='laborable'){
+            if(isQ){
+              if(ov.quincenalAccum){ cls='c-trabajo'; txt='Quincenal ACUM'; }
+              else { cls='c-quincenal'; txt='Quincenal'; }
+            } else { cls='c-trabajo'; txt='Laborable'; }
+          } else { cls='c-blanco'; txt='Finde libre'; }
+        }
+        if(ov.usedAccumDay || ov.usedOTDay) cls='c-libre-banco';
+        const cell = document.createElement('div');
+        cell.className = `p-1 h-16 text-[10px] ${cls}`;
+        cell.innerHTML = `<div class="flex justify-between"><span class="font-medium">${d.getDate()}</span></div><div class="truncate">${txt}</div>`;
+        grid.appendChild(cell);
+      }
+      container.appendChild(grid);
+      return container;
+    }
+
+    document.getElementById('btnPDF').onclick = ()=>{
+      const y = state.year;
+      // Construir un contenedor con resumen + 12 meses
+      const wrap = document.createElement('div');
+      wrap.style.padding = '16px';
+      const head = document.createElement('div');
+      head.innerHTML = `<h2 class="text-2xl font-bold">Resumen anual ${y}</h2>`;
+      wrap.appendChild(head);
+
+      // Resumen números
+      const t = totals();
+      const sum = document.createElement('div');
+      sum.className = 'mt-2 grid grid-cols-2 md:grid-cols-4 gap-2';
+      sum.innerHTML = `
+        <div class="bg-white rounded-lg p-3 shadow"><div class="text-xs text-slate-500">HE (año)</div><div class="text-lg font-bold">${Math.floor(t.heYear/60)}h ${pad(t.heYear%60)}m</div></div>
+        <div class="bg-white rounded-lg p-3 shadow"><div class="text-xs text-slate-500">Acumulados</div><div class="text-lg font-bold">${t.accTotal} días</div><div class="text-xs">Q: ${t.accQ} · Fest.trab: ${t.accFestWork} · Fest.vac: ${t.accFestVac} · Fest.FDS no trab: ${t.accFestWeekend}</div></div>
+        <div class="bg-white rounded-lg p-3 shadow"><div class="text-xs text-slate-500">Vacaciones</div><div class="text-lg font-bold">${t.vac}/${state.settings.limVac}</div></div>
+        <div class="bg-white rounded-lg p-3 shadow"><div class="text-xs text-slate-500">Personales / Moscosos</div><div class="text-lg font-bold">${t.pers}/${state.settings.limPers} · ${t.mos}/${state.settings.limMos}</div></div>
+      `;
+      wrap.appendChild(sum);
+
+      // Leyenda básica
+      const leg = document.createElement('div');
+      leg.className = 'text-xs mt-3';
+      leg.innerHTML = `
+        <div class="flex flex-wrap gap-2">
+          <span class="px-2 py-1 rounded c-trabajo">Trabajo</span>
+          <span class="px-2 py-1 rounded c-weekend-work">Finde trabajo</span>
+          <span class="px-2 py-1 rounded c-quincenal">Quincenal</span>
+          <span class="px-2 py-1 rounded c-festivo-work">Festivo trabajado</span>
+          <span class="px-2 py-1 rounded c-vacaciones">Vacaciones</span>
+          <span class="px-2 py-1 rounded c-personal">Personales</span>
+          <span class="px-2 py-1 rounded c-moscoso">Moscoso</span>
+          <span class="px-2 py-1 rounded c-baja">Baja</span>
+          <span class="px-2 py-1 rounded c-libre-banco">Libre por acumulado/HE</span>
+          <span class="px-2 py-1 rounded c-blanco border">Blanco = no trabajo</span>
+        </div>`;
+      wrap.appendChild(leg);
+
+      // 12 meses
+      const monthsGrid = document.createElement('div');
+      monthsGrid.className = 'mt-3 grid md:grid-cols-2 xl:grid-cols-3 gap-3';
+      for(let m=0;m<12;m++){
+        const qSet = computeQuincenalSet(y,m);
+        monthsGrid.appendChild(renderMiniMonth(y,m,qSet));
+      }
+      wrap.appendChild(monthsGrid);
+
+      // Exportar
+      const opt = {
+        margin:       8,
+        filename:     `calendario_${y}.pdf`,
+        image:        { type: 'jpeg', quality: 0.98 },
+        html2canvas:  { scale: 2, useCORS: true },
+        jsPDF:        { unit: 'mm', format: 'a4', orientation: 'landscape' }
+      };
+      html2pdf().set(opt).from(wrap).save();
+    };
+
+    /* ===================== Init ===================== */
+    function openSwap(){ document.getElementById('swapModal').showModal(); }
+    function closeDay(){ dayModal.close(); buildMonth(); }
+    function closeSettings(){ settingsModal.close(); }
+    function closeSwap(){ document.getElementById('swapModal').close(); }
+
+    function fillSelectorsOnce(){ fillSelectors(); }
+    fillSelectorsOnce(); buildMonth();
+  </script>
+</body>
+</html>

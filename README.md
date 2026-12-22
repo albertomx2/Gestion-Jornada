@@ -1,14 +1,16 @@
-# Gestión de Jornada
+# Work Schedule Planner (Gestión de Jornada)
 
-MVP de calendario personal para planificar turnos, fines de semana trabajados, compensaciones, vacaciones, permisos y horas extra. Incluye ajustes, contadores y exportación a PDF.
+> Personal scheduling, time tracking and PDF reporting · MVP
 
-## Qué es y qué no es
+A calendar-based prototype for planning shifts, worked weekends, compensatory time, holidays, leave and overtime.
 
-Una aplicación estática en un único `index.html`, con reglas de calendario configurables y estado guardado en `localStorage`. No incluye cuentas, servidor de datos ni sincronización entre dispositivos. No es un sistema oficial de fichaje ni una calculadora laboral legalmente validada.
+## Scope
 
-## Ejecutar
+A static single-file `index.html` application with configurable calendar rules and `localStorage` persistence. There are no accounts, server-side storage or cross-device synchronization. It is not an official time-clock system or a legally validated labor calculator.
 
-Necesitas Python 3 para servir archivos; no hay dependencias npm ni backend.
+## Run locally
+
+Requires Python 3 to serve static files; no npm dependencies or backend.
 
 ```bash
 git clone https://github.com/albertomx2/Gestion-Jornada.git
@@ -16,19 +18,19 @@ cd Gestion-Jornada
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Abre http://localhost:8000. Detén con Ctrl+C. También puede servirse mediante cualquier servidor estático. La página carga Tailwind y html2pdf desde CDN, por lo que necesita Internet para esos recursos.
+Open http://localhost:8000. Stop with Ctrl+C. Any static server can also be used. Tailwind and html2pdf are loaded from CDNs and require Internet access.
 
-## Uso
+## Workflow
 
-1. Revisa los ajustes de jornada y el patrón de fines de semana.
-2. Selecciona el mes y abre un día para introducir incidencias u horas.
-3. Consulta los contadores y revisa compensaciones.
-4. Usa la exportación PDF cuando necesites una copia visual.
+1. Review work-hour settings and weekend patterns.
+2. Select a month and open a day to enter hours or exceptions.
+3. Inspect counters and compensatory time.
+4. Export a PDF when a visual report is needed.
 
-Los datos pertenecen a ese navegador y origen: cambiar de puerto, usar incógnito o borrar almacenamiento puede hacer que no aparezcan. Un PDF es un informe, no una copia restaurable del estado.
+Data belongs to the browser and origin. Changing ports, using private browsing or clearing storage may hide or remove records. PDF output is a report, not a restorable backup.
 
-## Verificación y límites
+## Verification and limitations
 
-No hay suite automatizada. Verifica con ejemplos conocidos que la suma de horas y las compensaciones son las esperadas antes de confiar en los contadores. Las reglas reflejan este prototipo, no todos los convenios o calendarios.
+No automated test suite is included. Check known examples against the hour totals and compensation calculations before relying on them. Rules represent this prototype, not every labor agreement or calendar.
 
-No publiques datos de empleados ni lo uses como registro empresarial sin validar reglas, privacidad, exportación restaurable y copias de seguridad. Las modificaciones de este README no cambian el comportamiento de la aplicación.
+Do not publish employee data or use this as a company time record without validating rules, privacy, restorable exports and backups. Documentation does not change application behavior.
